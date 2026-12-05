@@ -27,10 +27,54 @@
             }
           }
         }
+      },
+      "head": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Health",
+        "description": "Liveness check. No auth, no DB, no secrets - safe to call unauthenticated.",
+        "operationId": "health_api_v1_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Health Api V1 Health Get"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/health/ready": {
       "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Ready",
+        "description": "Readiness: can this instance reach the database right now? Used by\nthe frontend's \"waking up the server\" check and the deploy smoke test.\nReports only up/down - never connection details.",
+        "operationId": "ready_api_v1_health_ready_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Ready Api V1 Health Ready Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "head": {
         "tags": [
           "health"
         ],
@@ -2929,78 +2973,14 @@
         }
       }
     },
-    "/api/v1/tests": {
+    "/api/v1/admin/mock-exams": {
       "get": {
         "tags": [
-          "tests"
+          "admin-mock-exams"
         ],
-        "summary": "List Tests",
-        "operationId": "list_tests_api_v1_tests_get",
+        "summary": "List Mock Exams",
+        "operationId": "list_mock_exams_api_v1_admin_mock_exams_get",
         "parameters": [
-          {
-            "name": "module",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Module"
-            }
-          },
-          {
-            "name": "track",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Track"
-            }
-          },
-          {
-            "name": "difficulty",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Difficulty"
-            }
-          },
-          {
-            "name": "kind",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Kind"
-            }
-          },
           {
             "name": "authorization",
             "in": "header",
@@ -3026,9 +3006,66 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/TestCatalogItem"
+                    "$ref": "#/components/schemas/AdminMockExamOut"
                   },
-                  "title": "Response List Tests Api V1 Tests Get"
+                  "title": "Response List Mock Exams Api V1 Admin Mock Exams Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "admin-mock-exams"
+        ],
+        "summary": "Create Mock Exam",
+        "operationId": "create_mock_exam_api_v1_admin_mock_exams_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminMockExamCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMockExamOut"
                 }
               }
             }
@@ -3046,22 +3083,22 @@
         }
       }
     },
-    "/api/v1/tests/{test_id}": {
+    "/api/v1/admin/mock-exams/{exam_id}": {
       "get": {
         "tags": [
-          "tests"
+          "admin-mock-exams"
         ],
-        "summary": "Get Test",
-        "operationId": "get_test_api_v1_tests__test_id__get",
+        "summary": "Get Mock Exam",
+        "operationId": "get_mock_exam_api_v1_admin_mock_exams__exam_id__get",
         "parameters": [
           {
-            "name": "test_id",
+            "name": "exam_id",
             "in": "path",
             "required": true,
             "schema": {
               "type": "string",
               "format": "uuid",
-              "title": "Test Id"
+              "title": "Exam Id"
             }
           },
           {
@@ -3087,7 +3124,303 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TestDetail"
+                  "$ref": "#/components/schemas/AdminMockExamOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "admin-mock-exams"
+        ],
+        "summary": "Update Mock Exam",
+        "operationId": "update_mock_exam_api_v1_admin_mock_exams__exam_id__patch",
+        "parameters": [
+          {
+            "name": "exam_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Exam Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminMockExamUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMockExamOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin-mock-exams"
+        ],
+        "summary": "Delete Mock Exam",
+        "operationId": "delete_mock_exam_api_v1_admin_mock_exams__exam_id__delete",
+        "parameters": [
+          {
+            "name": "exam_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Exam Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/mock-exams/{exam_id}/publish": {
+      "post": {
+        "tags": [
+          "admin-mock-exams"
+        ],
+        "summary": "Publish Mock Exam",
+        "operationId": "publish_mock_exam_api_v1_admin_mock_exams__exam_id__publish_post",
+        "parameters": [
+          {
+            "name": "exam_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Exam Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMockExamOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/mock-exams/{exam_id}/archive": {
+      "post": {
+        "tags": [
+          "admin-mock-exams"
+        ],
+        "summary": "Archive Mock Exam",
+        "description": "Hides it from students. Mocks already in progress can still be finished.",
+        "operationId": "archive_mock_exam_api_v1_admin_mock_exams__exam_id__archive_post",
+        "parameters": [
+          {
+            "name": "exam_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Exam Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMockExamOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/mock-exams/{exam_id}/restore": {
+      "post": {
+        "tags": [
+          "admin-mock-exams"
+        ],
+        "summary": "Restore Mock Exam",
+        "description": "Back to draft, to edit and publish again.",
+        "operationId": "restore_mock_exam_api_v1_admin_mock_exams__exam_id__restore_post",
+        "parameters": [
+          {
+            "name": "exam_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Exam Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMockExamOut"
                 }
               }
             }
@@ -3111,6 +3444,7 @@
           "attempts"
         ],
         "summary": "Create Attempt",
+        "description": "Retired 2026-11-26: tests are taken only inside a full mock exam\n(POST /mocks, then /mocks/{id}/modules/{module}/start). A standalone\nattempt would let a student see a mock's answers before taking it.",
         "operationId": "create_attempt_api_v1_attempts_post",
         "parameters": [
           {
@@ -3141,13 +3475,11 @@
           }
         },
         "responses": {
-          "200": {
+          "410": {
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AttemptOut"
-                }
+                "schema": {}
               }
             }
           },
@@ -3941,7 +4273,7 @@
           "mocks"
         ],
         "summary": "Start Mock",
-        "description": "FR-MOCK-01/04: starts a full mock, or returns the student's open one\n(whatever its track) so a reconnect never creates a second.",
+        "description": "FR-MOCK-01/04: starts the chosen mock exam, or returns the student's\nopen mock (whichever exam it is) so a reconnect never creates a second.",
         "operationId": "start_mock_api_v1_mocks_post",
         "parameters": [
           {
@@ -4029,6 +4361,60 @@
                     "$ref": "#/components/schemas/MockOut"
                   },
                   "title": "Response List Mocks Api V1 Mocks Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mock-exams": {
+      "get": {
+        "tags": [
+          "mocks"
+        ],
+        "summary": "List Mock Exams",
+        "description": "The published mock exams a student can take now, in the admin's\norder, with this student's own history for each.",
+        "operationId": "list_mock_exams_api_v1_mock_exams_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MockExamOut"
+                  },
+                  "title": "Response List Mock Exams Api V1 Mock Exams Get"
                 }
               }
             }
@@ -4957,165 +5343,6 @@
         "responses": {
           "204": {
             "description": "Successful Response"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/me/mistakes": {
-      "get": {
-        "tags": [
-          "review"
-        ],
-        "summary": "List My Mistakes",
-        "operationId": "list_my_mistakes_api_v1_me_mistakes_get",
-        "parameters": [
-          {
-            "name": "module",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "pattern": "^(listening|reading)$"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Module"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 100,
-              "minimum": 1,
-              "default": 30,
-              "title": "Limit"
-            }
-          },
-          {
-            "name": "offset",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0,
-              "title": "Offset"
-            }
-          },
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MistakesPage"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/me/mistakes/{question_id}/check": {
-      "post": {
-        "tags": [
-          "review"
-        ],
-        "summary": "Check Retry",
-        "description": "Marks a retry of a question. Only for questions from the student's\nown finished attempts, whose answers they have already been shown, so\nthis can't be used to fish for the keys of a test they haven't taken.",
-        "operationId": "check_retry_api_v1_me_mistakes__question_id__check_post",
-        "parameters": [
-          {
-            "name": "question_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Question Id"
-            }
-          },
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RetryIn"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RetryOut"
-                }
-              }
-            }
           },
           "422": {
             "description": "Validation Error",
@@ -6317,6 +6544,241 @@
         ],
         "title": "AdminCertificateOut"
       },
+      "AdminMockExamCreate": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 3,
+            "title": "Title"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "AdminMockExamCreate"
+      },
+      "AdminMockExamOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "archived"
+            ],
+            "title": "Status"
+          },
+          "display_order": {
+            "type": "integer",
+            "title": "Display Order"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "ai"
+            ],
+            "title": "Source"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/AdminMockExamSlot"
+            },
+            "type": "array",
+            "title": "Slots"
+          },
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Problems"
+          },
+          "attempt_count": {
+            "type": "integer",
+            "title": "Attempt Count"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "status",
+          "display_order",
+          "source",
+          "slots",
+          "problems",
+          "attempt_count",
+          "created_at",
+          "updated_at",
+          "published_at"
+        ],
+        "title": "AdminMockExamOut"
+      },
+      "AdminMockExamSlot": {
+        "properties": {
+          "module": {
+            "type": "string",
+            "enum": [
+              "listening",
+              "reading",
+              "writing",
+              "speaking"
+            ],
+            "title": "Module"
+          },
+          "test_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Id"
+          },
+          "test_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Title"
+          },
+          "test_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "module",
+          "test_id",
+          "test_title",
+          "test_status"
+        ],
+        "title": "AdminMockExamSlot"
+      },
+      "AdminMockExamUpdate": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 3
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "display_order": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Order"
+          },
+          "listening_test_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listening Test Id"
+          },
+          "reading_test_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reading Test Id"
+          },
+          "writing_test_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Test Id"
+          },
+          "speaking_test_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speaking Test Id"
+          }
+        },
+        "type": "object",
+        "title": "AdminMockExamUpdate",
+        "description": "Only the fields sent are changed; send a slot as null to empty it."
+      },
       "AdminOverviewOut": {
         "properties": {
           "total_users": {
@@ -6891,7 +7353,8 @@
             "type": "string",
             "enum": [
               "objective",
-              "not_assessed"
+              "not_assessed",
+              "estimated"
             ],
             "title": "Assessment Status"
           },
@@ -7124,10 +7587,23 @@
             "type": "string",
             "enum": [
               "objective",
-              "not_assessed"
+              "not_assessed",
+              "estimated"
             ],
             "title": "Assessment Status",
             "default": "objective"
+          },
+          "score_details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score Details"
           }
         },
         "type": "object",
@@ -7239,10 +7715,23 @@
             "type": "string",
             "enum": [
               "objective",
-              "not_assessed"
+              "not_assessed",
+              "estimated"
             ],
             "title": "Assessment Status",
             "default": "objective"
+          },
+          "score_details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score Details"
           },
           "responses": {
             "items": {
@@ -8884,158 +9373,6 @@
         ],
         "title": "MediaTranscriptOut"
       },
-      "MistakeOut": {
-        "properties": {
-          "question_id": {
-            "type": "string",
-            "title": "Question Id"
-          },
-          "type": {
-            "type": "string",
-            "title": "Type"
-          },
-          "prompt": {
-            "type": "string",
-            "title": "Prompt"
-          },
-          "options": {
-            "anyOf": [
-              {},
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Options"
-          },
-          "marks": {
-            "type": "number",
-            "title": "Marks"
-          },
-          "marks_awarded": {
-            "type": "number",
-            "title": "Marks Awarded"
-          },
-          "your_answer": {
-            "anyOf": [
-              {},
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Your Answer"
-          },
-          "correct_answers": {
-            "title": "Correct Answers"
-          },
-          "accepted_aliases": {
-            "anyOf": [
-              {},
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Accepted Aliases"
-          },
-          "rationale": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rationale"
-          },
-          "instructions": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Instructions"
-          },
-          "module": {
-            "type": "string",
-            "enum": [
-              "listening",
-              "reading"
-            ],
-            "title": "Module"
-          },
-          "test_title": {
-            "type": "string",
-            "title": "Test Title"
-          },
-          "attempt_id": {
-            "type": "string",
-            "title": "Attempt Id"
-          },
-          "submitted_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Submitted At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "question_id",
-          "type",
-          "prompt",
-          "options",
-          "marks",
-          "marks_awarded",
-          "your_answer",
-          "correct_answers",
-          "accepted_aliases",
-          "rationale",
-          "instructions",
-          "module",
-          "test_title",
-          "attempt_id",
-          "submitted_at"
-        ],
-        "title": "MistakeOut"
-      },
-      "MistakesPage": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/MistakeOut"
-            },
-            "type": "array",
-            "title": "Items"
-          },
-          "total": {
-            "type": "integer",
-            "title": "Total"
-          },
-          "by_module": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "type": "object",
-            "title": "By Module"
-          }
-        },
-        "type": "object",
-        "required": [
-          "items",
-          "total",
-          "by_module"
-        ],
-        "title": "MistakesPage"
-      },
       "MockAttemptStatusOut": {
         "properties": {
           "mock_id": {
@@ -9084,20 +9421,125 @@
       },
       "MockCreate": {
         "properties": {
-          "track": {
+          "mock_exam_id": {
             "type": "string",
-            "enum": [
-              "academic",
-              "general"
-            ],
-            "title": "Track"
+            "title": "Mock Exam Id"
           }
         },
         "type": "object",
         "required": [
-          "track"
+          "mock_exam_id"
         ],
         "title": "MockCreate"
+      },
+      "MockExamModuleOut": {
+        "properties": {
+          "module": {
+            "type": "string",
+            "enum": [
+              "listening",
+              "reading",
+              "writing",
+              "speaking"
+            ],
+            "title": "Module"
+          },
+          "test_id": {
+            "type": "string",
+            "title": "Test Id"
+          },
+          "test_title": {
+            "type": "string",
+            "title": "Test Title"
+          },
+          "duration_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Minutes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "module",
+          "test_id",
+          "test_title",
+          "duration_minutes"
+        ],
+        "title": "MockExamModuleOut"
+      },
+      "MockExamOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "modules": {
+            "items": {
+              "$ref": "#/components/schemas/MockExamModuleOut"
+            },
+            "type": "array",
+            "title": "Modules"
+          },
+          "total_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Minutes"
+          },
+          "completed_count": {
+            "type": "integer",
+            "title": "Completed Count"
+          },
+          "open_mock_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Mock Id"
+          },
+          "last_completed_mock_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Completed Mock Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "modules",
+          "total_minutes",
+          "completed_count",
+          "open_mock_id",
+          "last_completed_mock_id"
+        ],
+        "title": "MockExamOut",
+        "description": "GET /mock-exams: a published mock exam as a student sees it."
       },
       "MockModuleOut": {
         "properties": {
@@ -9265,7 +9707,8 @@
             "type": "string",
             "enum": [
               "objective",
-              "not_assessed"
+              "not_assessed",
+              "estimated"
             ],
             "title": "Assessment Status"
           },
@@ -9399,6 +9842,28 @@
             ],
             "title": "Track"
           },
+          "mock_exam_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mock Exam Id"
+          },
+          "mock_exam_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mock Exam Title"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -9468,6 +9933,8 @@
         "required": [
           "id",
           "track",
+          "mock_exam_id",
+          "mock_exam_title",
           "status",
           "started_at",
           "completed_at",
@@ -9491,6 +9958,17 @@
               "general"
             ],
             "title": "Track"
+          },
+          "mock_exam_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mock Exam Title"
           },
           "status": {
             "type": "string",
@@ -9559,6 +10037,7 @@
         "required": [
           "id",
           "track",
+          "mock_exam_title",
           "status",
           "started_at",
           "completed_at",
@@ -10175,7 +10654,8 @@
             "type": "string",
             "enum": [
               "objective",
-              "not_assessed"
+              "not_assessed",
+              "estimated"
             ],
             "title": "Assessment Status"
           },
@@ -11462,10 +11942,23 @@
             "type": "string",
             "enum": [
               "objective",
-              "not_assessed"
+              "not_assessed",
+              "estimated"
             ],
             "title": "Assessment Status",
             "default": "objective"
+          },
+          "score_details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score Details"
           },
           "module": {
             "type": "string",
@@ -11535,59 +12028,6 @@
           "media_transcripts"
         ],
         "title": "ResultsOut"
-      },
-      "RetryIn": {
-        "properties": {
-          "response": {
-            "title": "Response"
-          }
-        },
-        "type": "object",
-        "title": "RetryIn"
-      },
-      "RetryOut": {
-        "properties": {
-          "correct": {
-            "type": "boolean",
-            "title": "Correct"
-          },
-          "credit": {
-            "type": "number",
-            "title": "Credit"
-          },
-          "correct_answers": {
-            "title": "Correct Answers"
-          },
-          "accepted_aliases": {
-            "anyOf": [
-              {},
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Accepted Aliases"
-          },
-          "rationale": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rationale"
-          }
-        },
-        "type": "object",
-        "required": [
-          "correct",
-          "credit",
-          "correct_answers",
-          "accepted_aliases",
-          "rationale"
-        ],
-        "title": "RetryOut"
       },
       "SectionContentOut": {
         "properties": {
@@ -12987,78 +13427,6 @@
         ],
         "title": "StorageOut"
       },
-      "TestCatalogItem": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "title": {
-            "type": "string",
-            "title": "Title"
-          },
-          "module": {
-            "type": "string",
-            "enum": [
-              "listening",
-              "reading",
-              "writing",
-              "speaking"
-            ],
-            "title": "Module"
-          },
-          "track": {
-            "type": "string",
-            "enum": [
-              "academic",
-              "general",
-              "both"
-            ],
-            "title": "Track"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "practice",
-              "mock"
-            ],
-            "title": "Kind"
-          },
-          "difficulty": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Difficulty"
-          },
-          "duration_minutes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Duration Minutes"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "title",
-          "module",
-          "track",
-          "kind",
-          "difficulty",
-          "duration_minutes"
-        ],
-        "title": "TestCatalogItem"
-      },
       "TestCreate": {
         "properties": {
           "title": {
@@ -13084,7 +13452,8 @@
               "general",
               "both"
             ],
-            "title": "Track"
+            "title": "Track",
+            "default": "general"
           },
           "kind": {
             "type": "string",
@@ -13093,7 +13462,7 @@
               "mock"
             ],
             "title": "Kind",
-            "default": "practice"
+            "default": "mock"
           },
           "difficulty": {
             "anyOf": [
@@ -13123,8 +13492,7 @@
         "type": "object",
         "required": [
           "title",
-          "module",
-          "track"
+          "module"
         ],
         "title": "TestCreate"
       },
@@ -13239,7 +13607,8 @@
               "general",
               "both"
             ],
-            "title": "Track"
+            "title": "Track",
+            "default": "general"
           },
           "kind": {
             "type": "string",
@@ -13248,7 +13617,7 @@
               "mock"
             ],
             "title": "Kind",
-            "default": "practice"
+            "default": "mock"
           },
           "difficulty": {
             "anyOf": [
@@ -13287,7 +13656,6 @@
         "required": [
           "title",
           "module",
-          "track",
           "sections"
         ],
         "title": "TestDoc"

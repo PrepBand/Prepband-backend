@@ -4,14 +4,14 @@ from sqlmodel import select
 
 from app.models import SpeakingPrompt
 
-from .conftest import as_user, make_user, publish_test
+from .conftest import as_user, make_user, publish_test, start_attempt
 
 
 def test_browser_live_payload_without_transcript_is_accepted(client, session):
     user = make_user(session)
     test = publish_test(session, "speaking", "both", kind="practice", duration=40)
     prompt = session.exec(select(SpeakingPrompt).where(SpeakingPrompt.part == 1)).first()
-    attempt = client.post("/api/v1/attempts", json={"test_id": str(test.id), "mode": "exam"}, headers=as_user(user)).json()
+    attempt = {"id": start_attempt(session, user, test)}
     payload = {
         "response_mode": "live",
         "duration_seconds": 12.6,

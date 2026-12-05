@@ -14,7 +14,69 @@ ModuleProgressStatus = Literal["not_started", "in_progress", "submitted", "expir
 
 
 class MockCreate(BaseModel):
-    track: MockTrack
+    mock_exam_id: str
+
+
+# --- mock exams (0016) -------------------------------------------------------
+
+MockExamStatus = Literal["draft", "published", "archived"]
+
+
+class MockExamModuleOut(BaseModel):
+    module: Module
+    test_id: str
+    test_title: str
+    duration_minutes: int | None
+
+
+class MockExamOut(BaseModel):
+    """GET /mock-exams: a published mock exam as a student sees it."""
+
+    id: str
+    title: str
+    modules: list[MockExamModuleOut]
+    total_minutes: int | None
+    # This student's history with this exam.
+    completed_count: int
+    open_mock_id: str | None
+    last_completed_mock_id: str | None
+
+
+class AdminMockExamSlot(BaseModel):
+    module: Module
+    test_id: str | None
+    test_title: str | None
+    test_status: str | None
+
+
+class AdminMockExamOut(BaseModel):
+    id: str
+    title: str
+    status: MockExamStatus
+    display_order: int
+    source: Literal["manual", "ai"]
+    slots: list[AdminMockExamSlot]
+    # Empty when every module is ready; publishing needs it empty.
+    problems: list[str]
+    attempt_count: int
+    created_at: datetime
+    updated_at: datetime
+    published_at: datetime | None
+
+
+class AdminMockExamCreate(BaseModel):
+    title: str = Field(min_length=3, max_length=120)
+
+
+class AdminMockExamUpdate(BaseModel):
+    """Only the fields sent are changed; send a slot as null to empty it."""
+
+    title: str | None = Field(default=None, min_length=3, max_length=120)
+    display_order: int | None = Field(default=None, ge=0, le=10000)
+    listening_test_id: str | None = None
+    reading_test_id: str | None = None
+    writing_test_id: str | None = None
+    speaking_test_id: str | None = None
 
 
 class MockModuleOut(BaseModel):
@@ -42,6 +104,8 @@ class CertificateSummary(BaseModel):
 class MockOut(BaseModel):
     id: str
     track: MockTrack
+    mock_exam_id: str | None
+    mock_exam_title: str | None
     status: MockStatus
     started_at: datetime
     completed_at: datetime | None
@@ -58,7 +122,8 @@ class MockModuleResult(BaseModel):
     status: ModuleProgressStatus
     mode: AttemptMode | None
     # FR-RESULT-04 provenance: 'objective' scores are machine-marked against
-    # an answer key; 'not_assessed' means no score exists at all.
+    # an answer key; 'estimated' is a system estimate (Writing/Speaking);
+    # 'not_assessed' (before 2026-11-26) means no score exists at all.
     assessment_status: AssessmentStatus
     raw_score: float | None
     max_score: float | None
@@ -74,6 +139,7 @@ class MockModuleResult(BaseModel):
 class MockResultsOut(BaseModel):
     id: str
     track: MockTrack
+    mock_exam_title: str | None
     status: MockStatus
     started_at: datetime
     completed_at: datetime | None

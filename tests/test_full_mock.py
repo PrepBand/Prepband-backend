@@ -5,9 +5,10 @@ from datetime import datetime, timedelta, timezone
 
 from app.models import Attempt
 from app.schemas.mocks import MockModuleResult
+from app.services.estimated_scoring import half_band
 from app.services.mock_flow import overall_band
 
-from .conftest import as_user, make_user, publish_full_mock, publish_test, uid
+from .conftest import as_user, make_user, publish_full_mock, publish_mock_exam, publish_test, start_attempt, start_mock, uid
 
 
 def _content(client, user, attempt_id):
@@ -45,45 +46,66 @@ def _finish_module(client, user, mock_id, module, answer_first_correctly=True):
     return attempt_id
 
 
-def test_start_reports_every_missing_module(client, session):
+def test_an_incomplete_mock_exam_cant_be_started(client, session):
     user = make_user(session)
-    publish_test(session, "reading", "academic")
-    response = client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(user))
+    reading = publish_test(session, "reading", "general")
+    exam_id = publish_mock_exam(session, {"reading": reading}, status="draft")
+    # A draft isn't visible to students at all...
+    response = client.post("/api/v1/mocks", json={"mock_exam_id": exam_id}, headers=as_user(user))
+    assert response.status_code == 404
+    assert client.get("/api/v1/mock-exams", headers=as_user(user)).json() == []
+
+
+def test_a_published_exam_with_an_unpublished_test_is_hidden_and_refused(client, session):
+    user = make_user(session)
+    tests = publish_full_mock(session)
+    tests["writing"].status = "archived"
+    session.add(tests["writing"])
+    session.commit()
+    assert client.get("/api/v1/mock-exams", headers=as_user(user)).json() == []
+    exam_id = client.get("/api/v1/admin/mock-exams", headers=as_user(make_user(session, "Admin", "admin"))).json()[0]["id"]
+    response = client.post("/api/v1/mocks", json={"mock_exam_id": exam_id}, headers=as_user(user))
     assert response.status_code == 409
     details = " ".join(d["msg"] for d in response.json()["error"]["details"])
-    assert "Listening" in details and "Writing" in details and "Speaking" in details
-    assert "Reading" not in details
+    assert "Writing" in details
 
 
-def test_practice_tests_are_never_used_in_a_full_mock(client, session):
+def test_mock_uses_the_tests_of_the_chosen_exam(client, session):
     user = make_user(session)
-    for module in ("listening", "reading", "writing", "speaking"):
-        publish_test(session, module, "academic", kind="practice")
-    assert client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(user)).status_code == 409
-
-
-def test_track_selection_uses_matching_or_shared_tests(client, session):
-    user = make_user(session)
-    tests = publish_full_mock(session, "academic")
-    publish_test(session, "reading", "general")
-    mock = client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(user)).json()
+    first = publish_full_mock(session, title="Mock Exam 1")
+    second = publish_full_mock(session, title="Mock Exam 2")
+    exams = client.get("/api/v1/mock-exams", headers=as_user(user)).json()
+    assert [e["title"] for e in exams] == ["Mock Exam 1", "Mock Exam 2"]
+    assert [m["module"] for m in exams[1]["modules"]] == ["listening", "reading", "writing", "speaking"]
+    mock = start_mock(client, session, user, exams[1]["id"])
+    assert mock["mock_exam_title"] == "Mock Exam 2" and mock["track"] == "general"
     by_module = {m["module"]: m for m in mock["modules"]}
-    assert by_module["reading"]["test_id"] == str(tests["reading"].id)
-    assert by_module["listening"]["test_id"] == str(tests["listening"].id)  # shared "both"
+    assert by_module["reading"]["test_id"] == str(second["reading"].id)
+    assert by_module["reading"]["test_id"] != str(first["reading"].id)
+    listed = client.get("/api/v1/mock-exams", headers=as_user(user)).json()
+    assert listed[1]["open_mock_id"] == mock["id"] and listed[0]["open_mock_id"] is None
+
+
+def test_standalone_attempts_are_retired(client, session):
+    user = make_user(session)
+    tests = publish_full_mock(session)
+    response = client.post("/api/v1/attempts", json={"test_id": str(tests["reading"].id)}, headers=as_user(user))
+    assert response.status_code == 410
+    assert client.get("/api/v1/tests", headers=as_user(user)).status_code == 404
 
 
 def test_full_mock_end_to_end(client, session):
     user = make_user(session)
     publish_full_mock(session)
 
-    mock = client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(user)).json()
+    mock = start_mock(client, session, user)
     assert mock["status"] == "in_progress"
     assert mock["next_module"] == "listening"
     assert [m["module"] for m in mock["modules"]] == ["listening", "reading", "writing", "speaking"]
     assert all(m["status"] == "not_started" for m in mock["modules"])
 
     # Starting again resumes the same mock (FR-MOCK-04).
-    again = client.post("/api/v1/mocks", json={"track": "general"}, headers=as_user(user)).json()
+    again = start_mock(client, session, user)
     assert again["id"] == mock["id"]
 
     # Guided order (FR-MOCK-02).
@@ -125,40 +147,32 @@ def test_full_mock_end_to_end(client, session):
     results = client.get(f"/api/v1/mocks/{mock['id']}/results", headers=as_user(user)).json()
     by_module = {m["module"]: m for m in results["modules"]}
     assert by_module["listening"]["raw_score"] == 1 and by_module["listening"]["max_score"] == 2
-    assert by_module["listening"]["estimated_band"] == 4.5
+    assert by_module["listening"]["estimated_band"] == 5.5  # 1/2 counts as 20/40
     assert by_module["listening"]["assessment_status"] == "objective"
-    assert by_module["writing"]["assessment_status"] == "not_assessed"
-    assert by_module["writing"]["estimated_band"] is None
+    # Writing and Speaking are scored by the system (2026-11-26): an
+    # empty Task 2 counts twice and scores 0, so the band stays low.
+    assert by_module["writing"]["assessment_status"] == "estimated"
+    assert 0 < by_module["writing"]["estimated_band"] < 4
+    assert by_module["speaking"]["assessment_status"] == "estimated"
+    assert by_module["speaking"]["estimated_band"] is not None
     assert by_module["writing"]["tasks_answered"] == 1 and by_module["writing"]["tasks_total"] == 2
     assert by_module["writing"]["words_written"] > 100
     assert by_module["speaking"]["speaking_answers"] == 2 and by_module["speaking"]["speaking_prompts_total"] == 3
-    # FR-MOCK-06: never an overall band while Writing/Speaking are unassessed.
-    assert results["overall_band"] is None
-    assert results["overall_band_note"].startswith("Overall band: Not available.")
+    # Every module has a band, so there is an overall band.
+    bands = [by_module[m]["estimated_band"] for m in ("listening", "reading", "writing", "speaking")]
+    assert results["overall_band"] == overall_band_of(bands)
+    assert results["overall_band_note"].startswith("Overall band is an unofficial estimate")
 
     # A new mock can be started once the old one is complete.
-    fresh = client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(user)).json()
+    fresh = start_mock(client, session, user)
     assert fresh["id"] != mock["id"]
     assert len(client.get("/api/v1/mocks", headers=as_user(user)).json()) == 2
-
-
-def test_mock_module_attempts_are_separate_from_standalone_attempts(client, session):
-    user = make_user(session)
-    tests = publish_full_mock(session)
-    mock = client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(user)).json()
-    in_mock = _start_module(client, user, mock["id"], "listening")
-
-    standalone = client.post("/api/v1/attempts", json={"test_id": str(tests["listening"].id), "mode": "exam"}, headers=as_user(user)).json()
-    assert standalone["id"] != in_mock["attempt_id"]
-    # ...and the standalone one resumes as usual.
-    again = client.post("/api/v1/attempts", json={"test_id": str(tests["listening"].id), "mode": "exam"}, headers=as_user(user)).json()
-    assert again["id"] == standalone["id"]
 
 
 def test_expired_module_counts_as_finished(client, session):
     user = make_user(session)
     publish_full_mock(session)
-    mock = client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(user)).json()
+    mock = start_mock(client, session, user)
     started = _start_module(client, user, mock["id"], "listening")
 
     attempt = session.get(Attempt, uid(started["attempt_id"]))
@@ -175,7 +189,7 @@ def test_expired_module_counts_as_finished(client, session):
 def test_abandon_cancels_open_module_and_allows_a_new_mock(client, session):
     user = make_user(session)
     publish_full_mock(session)
-    mock = client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(user)).json()
+    mock = start_mock(client, session, user)
     started = _start_module(client, user, mock["id"], "listening")
 
     abandoned = client.post(f"/api/v1/mocks/{mock['id']}/abandon", headers=as_user(user)).json()
@@ -190,14 +204,14 @@ def test_abandon_cancels_open_module_and_allows_a_new_mock(client, session):
     assert client.post(f"/api/v1/mocks/{mock['id']}/modules/reading/start", headers=as_user(user)).status_code == 409
     assert client.post(f"/api/v1/mocks/{mock['id']}/complete", headers=as_user(user)).status_code == 409
 
-    fresh = client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(user)).json()
+    fresh = start_mock(client, session, user)
     assert fresh["id"] != mock["id"] and fresh["status"] == "in_progress"
 
 
 def test_completed_mock_cannot_be_abandoned(client, session):
     user = make_user(session)
     publish_full_mock(session)
-    mock = client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(user)).json()
+    mock = start_mock(client, session, user)
     for module in ("listening", "reading", "writing", "speaking"):
         _finish_module(client, user, mock["id"], module)
     assert client.post(f"/api/v1/mocks/{mock['id']}/abandon", headers=as_user(user)).status_code == 409
@@ -207,7 +221,7 @@ def test_other_students_cannot_see_or_touch_a_mock(client, session):
     owner = make_user(session)
     intruder = make_user(session, "Someone Else")
     publish_full_mock(session)
-    mock = client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(owner)).json()
+    mock = start_mock(client, session, owner)
     started = _start_module(client, owner, mock["id"], "listening")
 
     for method, path in [
@@ -226,7 +240,7 @@ def test_other_students_cannot_see_or_touch_a_mock(client, session):
 def test_attempt_content_stays_pinned_after_test_is_archived(client, session):
     user = make_user(session)
     tests = publish_full_mock(session)
-    mock = client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(user)).json()
+    mock = start_mock(client, session, user)
     started = _start_module(client, user, mock["id"], "listening")
 
     test = tests["listening"]
@@ -234,7 +248,6 @@ def test_attempt_content_stays_pinned_after_test_is_archived(client, session):
     session.add(test)
     session.commit()
 
-    assert client.get(f"/api/v1/tests/{test.id}", headers=as_user(user)).status_code == 404
     content = _content(client, user, started["attempt_id"])
     assert len(content["sections"][0]["questions"]) == 2
     # Content never leaks answer keys.
@@ -245,11 +258,12 @@ def test_history_filters_and_pagination(client, session):
     user = make_user(session)
     tests = publish_full_mock(session)
     practice = publish_test(session, "reading", "academic", kind="practice")
-    mock = client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(user)).json()
+    mock = start_mock(client, session, user)
     _finish_module(client, user, mock["id"], "listening")
-    attempt = client.post("/api/v1/attempts", json={"test_id": str(practice.id)}, headers=as_user(user)).json()
-    client.post(f"/api/v1/attempts/{attempt['id']}/submit", headers=as_user(user))
-    client.post("/api/v1/attempts", json={"test_id": str(tests["reading"].id), "mode": "exam"}, headers=as_user(user))
+    # Older standalone attempts (from before 2026-11-26) still show in history.
+    attempt_id = start_attempt(session, user, practice, mode="practice")
+    client.post(f"/api/v1/attempts/{attempt_id}/submit", headers=as_user(user))
+    start_attempt(session, user, tests["reading"])
 
     page = client.get("/api/v1/me/attempts", headers=as_user(user)).json()
     assert page["total"] == 3 and len(page["items"]) == 3
@@ -278,11 +292,11 @@ def test_history_filters_and_pagination(client, session):
 def test_progress_counts_only_finished_attempts(client, session):
     user = make_user(session)
     publish_full_mock(session)
-    mock = client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(user)).json()
+    mock = start_mock(client, session, user)
     for module in ("listening", "reading", "writing", "speaking"):
         _finish_module(client, user, mock["id"], module)
     client.get(f"/api/v1/mocks/{mock['id']}", headers=as_user(user))
-    second = client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(user)).json()
+    second = start_mock(client, session, user)
     _start_module(client, user, second["id"], "listening")  # still open: not counted
 
     progress = client.get("/api/v1/me/progress", headers=as_user(user)).json()
@@ -290,10 +304,14 @@ def test_progress_counts_only_finished_attempts(client, session):
     assert progress["full_mocks_completed"] == 1
     assert progress["certificates"] == 1
     listening = next(p for p in progress["points"] if p["module"] == "listening")
-    assert listening["percentage"] == 50.0 and listening["estimated_band"] == 4.5
+    assert listening["percentage"] == 50.0 and listening["estimated_band"] == 5.5
     writing = next(p for p in progress["points"] if p["module"] == "writing")
-    assert writing["assessment_status"] == "not_assessed" and writing["estimated_band"] is None
+    assert writing["assessment_status"] == "estimated" and writing["estimated_band"] is not None
     assert writing["words_written"] > 100
+
+
+def overall_band_of(bands):
+    return half_band(sum(bands) / len(bands))
 
 
 def test_overall_band_rules():

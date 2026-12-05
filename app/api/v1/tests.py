@@ -1,14 +1,12 @@
-"""FR-TEST-01: the published test catalog. Never returns a draft test, and
-never returns answer_keys - only tests.py's own admin counterpart
-(admin.py / admin_content.py) sees unpublished or answer content."""
+"""The student-safe content of a test version, served to a student only
+through their own attempt (GET /attempts/{id}/content). Since 2026-11-26
+there is no public test catalog: students take tests only inside a full
+mock exam, so nobody can open a mock's passages outside of it."""
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session, select
 
-from ...core.security import get_current_user_id
-from ...db.session import get_session
 from ...models import MediaAsset, Passage, Question, Section, SpeakingPrompt, Test, WritingPrompt
 from ...schemas.attempts import (
     MediaAssetPublic,
@@ -16,58 +14,9 @@ from ...schemas.attempts import (
     QuestionPublic,
     SectionPublic,
     SpeakingPromptPublic,
-    TestCatalogItem,
     TestDetail,
     WritingPromptPublic,
 )
-
-router = APIRouter()
-
-
-def _to_catalog_item(test: Test) -> TestCatalogItem:
-    return TestCatalogItem(
-        id=str(test.id),
-        title=test.title,
-        module=test.module,
-        track=test.track,
-        kind=test.kind,
-        difficulty=test.difficulty,
-        duration_minutes=test.duration_minutes,
-    )
-
-
-@router.get("/tests", response_model=list[TestCatalogItem])
-def list_tests(
-    module: str | None = Query(default=None),
-    track: str | None = Query(default=None),
-    difficulty: str | None = Query(default=None),
-    kind: str | None = Query(default=None),
-    _: str = Depends(get_current_user_id),
-    session: Session = Depends(get_session),
-) -> list[TestCatalogItem]:
-    query = select(Test).where(Test.status == "published")
-    if module:
-        query = query.where(Test.module == module)
-    if track:
-        query = query.where(Test.track == track)
-    if difficulty:
-        query = query.where(Test.difficulty == difficulty)
-    if kind:
-        query = query.where(Test.kind == kind)
-    tests = session.exec(query.order_by(Test.created_at.desc())).all()
-    return [_to_catalog_item(test) for test in tests]
-
-
-@router.get("/tests/{test_id}", response_model=TestDetail)
-def get_test(
-    test_id: UUID,
-    _: str = Depends(get_current_user_id),
-    session: Session = Depends(get_session),
-) -> TestDetail:
-    test = session.get(Test, test_id)
-    if test is None or test.status != "published" or test.current_version_id is None:
-        raise HTTPException(status_code=404, detail="Test not found.")
-    return build_test_detail(session, test, test.current_version_id)
 
 
 def build_test_detail(session: Session, test: Test, version_id: UUID) -> TestDetail:

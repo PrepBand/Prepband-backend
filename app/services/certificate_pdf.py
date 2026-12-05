@@ -30,8 +30,9 @@ DISCLAIMER = (
     "This is not an IELTS Test Report Form, not an IELTS result and not a qualification. It only records that the "
     "holder completed a practice mock test on Prepband. Prepband is an independent practice platform and is not "
     "affiliated with, endorsed by or connected to IELTS or its owners (the British Council, IDP: IELTS Australia "
-    "and Cambridge University Press & Assessment). Listening and Reading bands are approximate estimates from a "
-    "simple percentage conversion. Writing and Speaking were not assessed."
+    "and Cambridge University Press & Assessment). Every band is an estimate: Listening and Reading from the "
+    "published General Training conversion tables, Writing and Speaking from Prepband's automatic scoring, which "
+    "measures features such as length, organisation, vocabulary range and pace, not meaning or pronunciation."
 )
 
 INK = HexColor("#1f2a44")
@@ -101,14 +102,17 @@ def module_outcome(result: MockModuleResult) -> tuple[str, str]:
         )
         band = f" · est. band {result.estimated_band:.1f}" if result.estimated_band is not None else ""
         return score + band + timed_out, "Marked against an answer key; band is approximate"
+    estimated = result.assessment_status == "estimated" and result.estimated_band is not None
+    band = f" · est. band {result.estimated_band:.1f}" if estimated else ""
+    provenance = "Estimated automatically by Prepband" if estimated else "Not assessed"
     if result.module == "writing":
         return (
-            f"{result.tasks_answered or 0} of {result.tasks_total or 0} tasks submitted · {result.words_written or 0} words{timed_out}",
-            "Not assessed",
+            f"{result.tasks_answered or 0} of {result.tasks_total or 0} tasks · {result.words_written or 0} words{band}{timed_out}",
+            provenance,
         )
     return (
-        f"{result.speaking_answers or 0} of {result.speaking_prompts_total or 0} prompts answered{timed_out}",
-        "Not assessed",
+        f"{result.speaking_answers or 0} of {result.speaking_prompts_total or 0} prompts answered{band}{timed_out}",
+        provenance,
     )
 
 

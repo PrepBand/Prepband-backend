@@ -26,8 +26,9 @@ QuestionType = Literal[
 class TestCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     module: Module
-    track: Track
-    kind: TestKind = "practice"
+    # General Training only since 2026-11-26; every test is a mock module.
+    track: Track = "general"
+    kind: TestKind = "mock"
     difficulty: str | None = Field(default=None, max_length=40)
     duration_minutes: int | None = Field(default=None, ge=1)
 

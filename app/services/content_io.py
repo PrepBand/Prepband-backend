@@ -142,8 +142,8 @@ class TestDoc(BaseModel):
     format: Literal["prepband-test/v1"] = FORMAT
     title: str = Field(min_length=1, max_length=200)
     module: Module
-    track: Track
-    kind: TestKind = "practice"
+    track: Track = "general"
+    kind: TestKind = "mock"
     difficulty: str | None = Field(default=None, max_length=40)
     duration_minutes: int | None = Field(default=None, ge=1)
     sections: list[SectionDoc] = Field(min_length=1)
@@ -538,13 +538,13 @@ def validate_for_publish(session: Session, test: Test) -> list[str]:
             if problem:
                 problems.append(f"{label}, question {q_index}: {problem}")
 
-    # A full module mock has to be complete (spec 4.2: "two Writing tasks,
-    # and a three-part Speaking script").
-    if test.kind == "mock" and test.module == "writing":
+    # Every test is now a module of a full mock, so it has to be complete
+    # (spec 4.2: "two Writing tasks, and a three-part Speaking script").
+    if test.module == "writing":
         tasks = {w.task_number for node in tree for w in node["writing_prompts"]}
         if tasks != {1, 2}:
             problems.append("A Writing mock needs both Task 1 and Task 2.")
-    if test.kind == "mock" and test.module == "speaking":
+    if test.module == "speaking":
         parts = {sp.part for node in tree for sp in node["speaking_prompts"]}
         if parts != {1, 2, 3}:
             missing = ", ".join(str(p) for p in sorted({1, 2, 3} - parts))

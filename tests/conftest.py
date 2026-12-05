@@ -14,14 +14,15 @@ import pytest
 from fastapi import Header, HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, SQLModel, create_engine, select
 
-from app.api.v1.attempts import clear_section_cache
+from app.api.v1.attempts import clear_section_cache, new_attempt
 from app.core.security import get_current_user_id
 from app.db.session import get_session
 from app.main import app
 from app.models import (
     AnswerKey,
+    MockExam,
     Profile,
     Question,
     Section,
@@ -142,13 +143,59 @@ def publish_test(session: Session, module: str, track: str, kind: str = "mock", 
     return test
 
 
-def publish_full_mock(session: Session, track: str = "academic") -> dict[str, TestRow]:
-    return {
+def publish_full_mock(session: Session, track: str = "general", title: str = "Mock Exam 1") -> dict[str, TestRow]:
+    """Four published tests plus a published mock exam that bundles them."""
+
+    tests = {
         "listening": publish_test(session, "listening", "both"),
         "reading": publish_test(session, "reading", track),
         "writing": publish_test(session, "writing", track),
         "speaking": publish_test(session, "speaking", "both"),
     }
+    publish_mock_exam(session, tests, title)
+    return tests
+
+
+def publish_mock_exam(session: Session, tests: dict[str, TestRow], title: str = "Mock Exam 1", status: str = "published") -> str:
+    now = _now()
+    exam = MockExam(
+        id=uuid4(),
+        title=title,
+        status=status,
+        listening_test_id=tests["listening"].id if "listening" in tests else None,
+        reading_test_id=tests["reading"].id if "reading" in tests else None,
+        writing_test_id=tests["writing"].id if "writing" in tests else None,
+        speaking_test_id=tests["speaking"].id if "speaking" in tests else None,
+        published_at=now if status == "published" else None,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(exam)
+    session.commit()
+    return str(exam.id)
+
+
+def start_mock(client, session: Session, user_id: str, exam_id: str | None = None) -> dict:
+    """Starts (or resumes) a full mock on the given or first published exam."""
+
+    if exam_id is None:
+        exam = session.exec(select(MockExam).where(MockExam.status == "published").order_by(MockExam.created_at)).first()
+        exam_id = str(exam.id)
+    response = client.post("/api/v1/mocks", json={"mock_exam_id": exam_id}, headers=as_user(user_id))
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def start_attempt(session: Session, user_id: str, test: TestRow, mode: str = "exam") -> str:
+    """An open attempt on a test, created directly. Students can no longer
+    start one through the API (only inside a mock), but much of the attempt
+    engine is easiest to test on a single module."""
+
+    session.refresh(test)
+    attempt = new_attempt(UUID(user_id), test, test.current_version_id, mode)
+    session.add(attempt)
+    session.commit()
+    return str(attempt.id)
 
 
 def uid(value: str) -> UUID:

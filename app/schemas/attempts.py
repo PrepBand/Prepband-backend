@@ -7,7 +7,9 @@ from .content import FollowUp, Module, QuestionType, TestKind, Track
 
 AttemptStatus = Literal["in_progress", "submitted", "expired", "cancelled"]
 AttemptMode = Literal["practice", "exam"]
-AssessmentStatus = Literal["objective", "not_assessed"]
+# objective: answer-key marking. estimated: system-estimated Writing/Speaking
+# band (since 2026-11-26). not_assessed: Writing/Speaking finished before that.
+AssessmentStatus = Literal["objective", "not_assessed", "estimated"]
 
 
 # --- catalog / safe content (never includes answer_keys) ---------------
@@ -115,6 +117,8 @@ class AttemptOut(BaseModel):
     max_score: float | None
     estimated_band: float | None
     assessment_status: AssessmentStatus = "objective"
+    # The breakdown behind an 'estimated' band; null otherwise.
+    score_details: dict | None = None
 
 
 class ResponseUpsert(BaseModel):

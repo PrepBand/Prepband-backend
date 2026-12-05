@@ -1,9 +1,7 @@
-"""Objective Writing diagnostics (FR-WRITE-04). Deliberately *not* a
-score: every value here is something a student can count for themselves
-(words, paragraphs, sentence lengths), plus a few rule-based observations
-with their limitations stated (FR-WRITE-08). FR-WRITE-07 forbids turning
-any of this into a band - the attempt's assessment_status stays
-'not_assessed'.
+"""Objective Writing diagnostics (FR-WRITE-04): things a student can
+count for themselves (words, paragraphs, sentence lengths), plus a few
+rule-based observations with their limitations stated (FR-WRITE-08). The
+estimated band itself comes from estimated_scoring (2026-11-26).
 
 The frontend shows the same word count live while typing
 (src/lib/writingStats.ts mirrors count_words); the server recomputes on

@@ -8,7 +8,7 @@ from sqlmodel import select
 
 from app.models import ExaminerPhrase, SpeakingPrompt
 
-from .conftest import as_user, make_user, publish_test
+from .conftest import as_user, make_user, publish_test, start_attempt
 
 DEFAULT_PHRASES = {"greeting": "Hello.", "ack_1": "Mm-hm.", "end": "That is the end of the speaking test."}
 
@@ -27,7 +27,7 @@ def _speaking_attempt(client, session, user):
     prompt.audio_url = "https://cdn.example/q.wav"
     session.add(prompt)
     session.commit()
-    attempt = client.post("/api/v1/attempts", json={"test_id": str(test.id), "mode": "exam"}, headers=as_user(user)).json()
+    attempt = {"id": start_attempt(session, user, test)}
     return test, prompt, attempt
 
 
@@ -82,8 +82,11 @@ def test_live_answer_with_consent_keeps_transcript_through_results(client, sessi
 
     client.post(f"/api/v1/attempts/{attempt['id']}/submit", headers=as_user(user))
     results = client.get(f"/api/v1/attempts/{attempt['id']}/results", headers=as_user(user)).json()
-    assert results["assessment_status"] == "not_assessed"
-    assert results["estimated_band"] is None  # FR-LIVE-10: still no band
+    # Scored on the server from the saved answers (2026-11-26), with the
+    # breakdown that explains it.
+    assert results["assessment_status"] == "estimated"
+    assert results["estimated_band"] == results["score_details"]["band"]
+    assert set(results["score_details"]["criteria"]) == {"fluency", "lexical", "grammar", "pronunciation"}
     live = next(s for s in results["speaking"] if s["speaking_prompt_id"] == str(prompt.id))
     assert live["response_mode"] == "live"
     assert live["turns"][1]["transcript"] == "It is a big city."
