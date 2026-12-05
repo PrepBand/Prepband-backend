@@ -23,6 +23,7 @@ from ..models import (
     Attempt,
     Certificate,
     MockAttempt,
+    MockExam,
     Profile,
     Section,
     SpeakingPrompt,
@@ -39,9 +40,14 @@ MODULE_LABEL = {"listening": "Listening", "reading": "Reading", "writing": "Writ
 TERMINAL_ATTEMPT_STATUSES = {"submitted", "expired"}
 
 BAND_NOTE = (
-    "Listening and Reading bands are approximate estimates from a simple percentage conversion, "
+    "Listening and Reading bands are estimates from the published General Training conversion tables, "
     "not official IELTS scores."
 )
+
+
+def exam_title(session: Session, mock: MockAttempt) -> str | None:
+    exam = session.get(MockExam, mock.mock_exam_id) if mock.mock_exam_id else None
+    return exam.title if exam else None
 
 # Unambiguous characters only (no I, L, O, 0, 1): 31 symbols x 16 = ~79 bits.
 _CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -89,36 +95,6 @@ def module_tests(session: Session, mock: MockAttempt) -> dict[str, Test]:
             raise HTTPException(status_code=404, detail=f"The {MODULE_LABEL[module]} test in this mock no longer exists.")
         result[module] = test
     return result
-
-
-def choose_mock_versions(session: Session, track: str) -> dict[str, UUID]:
-    """The newest published *mock* test per module for this track (or one
-    shared by both tracks). Every missing module is reported at once."""
-
-    chosen: dict[str, UUID] = {}
-    missing: list[str] = []
-    for module in MODULE_ORDER:
-        test = session.exec(
-            select(Test)
-            .where(
-                Test.status == "published",
-                Test.kind == "mock",
-                Test.module == module,
-                Test.track.in_([track, "both"]),
-                Test.current_version_id.is_not(None),
-            )
-            .order_by(Test.created_at.desc())
-        ).first()
-        if test is None:
-            missing.append(f"No {MODULE_LABEL[module]} mock test is published for the {track.title()} track yet.")
-        else:
-            chosen[module] = test.current_version_id
-    if missing:
-        raise HTTPException(
-            status_code=409,
-            detail={"message": "A full mock isn't available for this track yet.", "problems": missing},
-        )
-    return chosen
 
 
 def find_open_mock(session: Session, student_id: UUID) -> MockAttempt | None:
@@ -299,6 +275,8 @@ def to_mock_out(session: Session, mock: MockAttempt) -> MockOut:
     return MockOut(
         id=str(mock.id),
         track=mock.track,
+        mock_exam_id=str(mock.mock_exam_id) if mock.mock_exam_id else None,
+        mock_exam_title=exam_title(session, mock),
         status=mock.status,
         started_at=mock.started_at,
         completed_at=mock.completed_at,
@@ -331,7 +309,7 @@ def module_results(session: Session, mock: MockAttempt) -> list[MockModuleResult
             attempt_id=str(attempt.id) if attempt else None,
             status=attempt.status if attempt else "not_started",
             mode=attempt.mode if attempt else None,
-            assessment_status="not_assessed" if module in ("writing", "speaking") else "objective",
+            assessment_status=attempt.assessment_status if attempt else ("estimated" if module in ("writing", "speaking") else "objective"),
             raw_score=attempt.raw_score if attempt else None,
             max_score=attempt.max_score if attempt else None,
             estimated_band=attempt.estimated_band if attempt else None,

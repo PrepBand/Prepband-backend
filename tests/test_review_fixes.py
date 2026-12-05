@@ -16,7 +16,7 @@ from app.core.errors import register_exception_handlers
 from app.services.content_io import question_problem, with_word_limit, word_limit_from_instructions
 from app.services.grading import credit, grade_responses, is_correct, word_count
 
-from .conftest import as_user, make_user, publish_test
+from .conftest import as_user, make_user, publish_test, start_attempt
 
 # --- grading -------------------------------------------------------------
 
@@ -100,7 +100,7 @@ def test_max_words_is_validated():
 def _start(client, session, module="reading"):
     user = make_user(session)
     test = publish_test(session, module, "academic", kind="practice")
-    attempt = client.post("/api/v1/attempts", json={"test_id": str(test.id)}, headers=as_user(user)).json()
+    attempt = {"id": start_attempt(session, user, test)}
     content = client.get(f"/api/v1/attempts/{attempt['id']}/content", headers=as_user(user)).json()
     return user, attempt["id"], content
 

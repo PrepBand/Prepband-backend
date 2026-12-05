@@ -6,14 +6,14 @@ import re
 from app.services.certificate_pdf import UNOFFICIAL_LABEL
 from app.services.mock_flow import generate_certificate_code
 
-from .conftest import as_user, make_user, publish_full_mock
+from .conftest import as_user, make_user, publish_full_mock, start_mock
 from .test_full_mock import _finish_module
 
 
 def _completed_certificate(client, session, name="Amina Khan"):
     user = make_user(session, name)
     publish_full_mock(session)
-    mock = client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(user)).json()
+    mock = start_mock(client, session, user)
     for module in ("listening", "reading", "writing", "speaking"):
         _finish_module(client, user, mock["id"], module)
     certificate = client.get(f"/api/v1/mocks/{mock['id']}", headers=as_user(user)).json()["certificate"]
@@ -30,7 +30,7 @@ def test_certificate_code_format_and_uniqueness():
 def test_no_certificate_before_completion(client, session):
     user = make_user(session)
     publish_full_mock(session)
-    mock = client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(user)).json()
+    mock = start_mock(client, session, user)
     for module in ("listening", "reading", "writing"):
         _finish_module(client, user, mock["id"], module)
     progress = client.get(f"/api/v1/mocks/{mock['id']}", headers=as_user(user)).json()
@@ -43,13 +43,14 @@ def test_certificate_list_and_detail(client, session):
     listed = client.get("/api/v1/certificates", headers=as_user(user)).json()
     assert len(listed) == 1
     assert listed[0]["code"] == certificate["code"]
-    assert listed[0]["track"] == "academic"
+    assert listed[0]["track"] == "general"
     assert listed[0]["verification_url"] is None
 
     detail = client.get(f"/api/v1/certificates/{certificate['id']}", headers=as_user(user)).json()
     assert detail["holder_name"] == "Amina Khan"
     assert [m["module"] for m in detail["modules"]] == ["listening", "reading", "writing", "speaking"]
-    assert detail["overall_band_note"].startswith("Overall band: Not available.")
+    assert detail["overall_band"] is not None
+    assert {m["assessment_status"] for m in detail["modules"]} == {"objective", "estimated"}
 
 
 def test_certificate_pdf(client, session):

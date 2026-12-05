@@ -10,8 +10,16 @@ from sqlmodel import Session, select
 
 from ...core.security import get_current_user_id
 from ...db.session import get_session
-from ...models import MockAttempt, Test, TestVersion
-from ...schemas.mocks import MockAttemptStatusOut, MockCreate, MockOut, MockResultsOut
+from ...models import MockAttempt, MockExam, Test, TestVersion
+from ...schemas.mocks import (
+    MockAttemptStatusOut,
+    MockCreate,
+    MockExamModuleOut,
+    MockExamOut,
+    MockOut,
+    MockResultsOut,
+)
+from ...services.mock_exams import exam_problems, pinned_versions, require_available_exam, slot_tests
 from ...services.mock_flow import (
     BAND_NOTE,
     MODULE_LABEL,
@@ -19,8 +27,8 @@ from ...services.mock_flow import (
     TERMINAL_ATTEMPT_STATUSES,
     abandon_mock,
     certificate_for_mock,
-    choose_mock_versions,
     complete_mock,
+    exam_title,
     find_open_mock,
     module_attempts,
     module_results,
@@ -48,8 +56,8 @@ def start_mock(
     user_id: str = Depends(get_current_user_id),
     session: Session = Depends(get_session),
 ) -> MockOut:
-    """FR-MOCK-01/04: starts a full mock, or returns the student's open one
-    (whatever its track) so a reconnect never creates a second."""
+    """FR-MOCK-01/04: starts the chosen mock exam, or returns the student's
+    open mock (whichever exam it is) so a reconnect never creates a second."""
 
     student_id = UUID(user_id)
     existing = find_open_mock(session, student_id)
@@ -58,12 +66,18 @@ def start_mock(
         if existing.status == "in_progress":
             return to_mock_out(session, existing)
 
-    versions = choose_mock_versions(session, body.track)
+    try:
+        exam_id = UUID(body.mock_exam_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Mock exam not found.") from None
+    exam = require_available_exam(session, exam_id)
+    versions = pinned_versions(session, exam)
     now = datetime.now(timezone.utc)
     mock = MockAttempt(
         id=uuid4(),
         student_id=student_id,
-        track=body.track,
+        track="general",
+        mock_exam_id=exam.id,
         status="in_progress",
         listening_version_id=versions["listening"],
         reading_version_id=versions["reading"],
@@ -86,6 +100,51 @@ def start_mock(
         return to_mock_out(session, winner)
     session.refresh(mock)
     return to_mock_out(session, mock)
+
+
+@router.get("/mock-exams", response_model=list[MockExamOut])
+def list_mock_exams(
+    user_id: str = Depends(get_current_user_id),
+    session: Session = Depends(get_session),
+) -> list[MockExamOut]:
+    """The published mock exams a student can take now, in the admin's
+    order, with this student's own history for each."""
+
+    student_id = UUID(user_id)
+    exams = session.exec(
+        select(MockExam).where(MockExam.status == "published").order_by(MockExam.display_order, MockExam.created_at)
+    ).all()
+    mine = session.exec(
+        select(MockAttempt)
+        .where(MockAttempt.student_id == student_id, MockAttempt.mock_exam_id.is_not(None))
+        .order_by(MockAttempt.started_at.desc())
+    ).all()
+    out: list[MockExamOut] = []
+    for exam in exams:
+        if exam_problems(session, exam):
+            continue
+        tests = slot_tests(session, exam)
+        modules = [
+            MockExamModuleOut(module=m, test_id=str(t.id), test_title=t.title, duration_minutes=t.duration_minutes)
+            for m, t in tests.items()
+            if t is not None
+        ]
+        durations = [m.duration_minutes for m in modules]
+        taken = [m for m in mine if m.mock_exam_id == exam.id]
+        open_mock = next((m for m in taken if m.status == "in_progress"), None)
+        completed = [m for m in taken if m.status == "completed"]
+        out.append(
+            MockExamOut(
+                id=str(exam.id),
+                title=exam.title,
+                modules=modules,
+                total_minutes=sum(durations) if all(d is not None for d in durations) else None,
+                completed_count=len(completed),
+                open_mock_id=str(open_mock.id) if open_mock else None,
+                last_completed_mock_id=str(completed[0].id) if completed else None,
+            )
+        )
+    return out
 
 
 @router.get("/mocks", response_model=list[MockOut])
@@ -213,6 +272,7 @@ def get_mock_results(
     return MockResultsOut(
         id=str(mock.id),
         track=mock.track,
+        mock_exam_title=exam_title(session, mock),
         status=mock.status,
         started_at=mock.started_at,
         completed_at=mock.completed_at,

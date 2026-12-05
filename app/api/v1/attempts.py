@@ -7,7 +7,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, or_, text
+from sqlalchemy import func, or_
 from sqlmodel import Session, select
 
 from ...core.security import get_current_user_id
@@ -53,13 +53,15 @@ from ...schemas.attempts import (
     WritingResult,
 )
 from ...services.band_conversion import estimate_band
+from ...services.estimated_scoring import score_speaking, score_writing
 from ...services.grading import grade_responses, is_correct, marks_for
-from ...services.rate_limit import attempt_start_limiter, autosave_limiter, per_user, submit_limiter
+from ...services.rate_limit import autosave_limiter, per_user, submit_limiter
 from ...services.writing_diagnostics import count_words, diagnose
 from .tests import build_test_detail
 
 # FR-WRITE-07 / FR-SPEAK-08: these modules never get an automated score.
-NOT_ASSESSED_MODULES = {"writing", "speaking"}
+# Writing/Speaking: scored by the system as an estimate when finalized.
+ESTIMATED_MODULES = {"writing", "speaking"}
 
 router = APIRouter()
 
@@ -207,38 +209,81 @@ def _speaking_prompts(session: Session, test_version_id: UUID) -> list[SpeakingP
     ).all()
 
 
+def _speaking_answer(prompt: SpeakingPrompt, row: SpeakingResponse | None) -> dict:
+    """What the scorer needs from one saved speaking answer. Live answers
+    keep per-turn timings and pauses; transcripts exist only if the student
+    chose to save them."""
+
+    turns = (row.turns or []) if row else []
+    return {
+        "part": prompt.part,
+        "completed": bool(row and row.completed),
+        "mode": row.response_mode if row else None,
+        "duration": float(row.duration_seconds or 0) if row else 0.0,
+        "transcript": (row.transcript if row else None) or " ".join(t.get("transcript") or "" for t in turns).strip() or None,
+        "long_pauses": sum(int(t.get("long_pauses") or 0) for t in turns),
+    }
+
+
 def _finalize(session: Session, attempt: Attempt, status: str, now: datetime) -> Attempt:
     """Grades the attempt against its frozen test_version and transitions
     it to a terminal status. Only ever called while attempt.status is
     still 'in_progress' - the DB trigger (attempts_immutable_once_terminal)
     would reject this once it isn't, as a second line of defense.
 
-    Writing/Speaking attempts are never scored: they get diagnostics
-    (Writing) and assessment_status 'not_assessed'. Diagnostics are written
-    *before* the status flips, because writing_responses are frozen by a
-    trigger as soon as the attempt is terminal."""
+    Writing/Speaking attempts get diagnostics (Writing) and a system-
+    estimated band (assessment_status 'estimated', breakdown in
+    score_details), calculated here on the server from the stored answers.
+    Diagnostics are written *before* the status flips, because
+    writing_responses are frozen by a trigger as soon as the attempt is
+    terminal."""
 
-    if attempt.assessment_status == "not_assessed":
-        prompts = {p.id: p for p in _writing_prompts(session, attempt.test_version_id)}
+    if attempt.assessment_status in ("not_assessed", "estimated"):
+        writing_prompts = _writing_prompts(session, attempt.test_version_id)
+        prompts = {p.id: p for p in writing_prompts}
+        essays = {}
         for row in session.exec(select(WritingResponse).where(WritingResponse.attempt_id == attempt.id)).all():
             prompt = prompts.get(row.writing_prompt_id)
             if prompt is None:
                 continue
             row.word_count = count_words(row.body)
             row.diagnostics = diagnose(row.body, prompt.min_words, prompt.letter_format)
+            essays[prompt.id] = row.body
             session.add(row)
         session.flush()
+
+        if writing_prompts:
+            details = score_writing(
+                [
+                    {"task_number": p.task_number, "text": essays.get(p.id, ""), "min_words": p.min_words, "letter_format": p.letter_format}
+                    for p in writing_prompts
+                ]
+            )
+        else:
+            speaking_prompts = _speaking_prompts(session, attempt.test_version_id)
+            rows = {
+                r.speaking_prompt_id: r
+                for r in session.exec(select(SpeakingResponse).where(SpeakingResponse.attempt_id == attempt.id)).all()
+            }
+            details = score_speaking([_speaking_answer(p, rows.get(p.id)) for p in speaking_prompts])
 
         attempt.status = status
         attempt.submitted_at = now
         attempt.raw_score = None
         attempt.max_score = None
-        attempt.estimated_band = None
+        attempt.assessment_status = "estimated"
+        attempt.estimated_band = details["band"]
+        attempt.score_details = details
         session.add(attempt)
         session.commit()
         session.refresh(attempt)
         return attempt
 
+    # Looked up before the attempt changes: a query autoflushes, and the
+    # database refuses a second update once the attempt is submitted.
+    version = session.get(TestVersion, attempt.test_version_id)
+    test = session.get(Test, version.test_id) if version else None
+    module = test.module if test else "reading"
     questions_with_keys = _questions_with_keys(session, attempt.test_version_id)
     responses = session.exec(select(Response).where(Response.attempt_id == attempt.id)).all()
     responses_by_question = {r.question_id: r for r in responses}
@@ -258,7 +303,7 @@ def _finalize(session: Session, attempt: Attempt, status: str, now: datetime) ->
     attempt.submitted_at = now
     attempt.raw_score = raw_score
     attempt.max_score = max_score
-    attempt.estimated_band = estimate_band(raw_score, max_score)
+    attempt.estimated_band = estimate_band(raw_score, max_score, module)
     session.add(attempt)
     session.commit()
     session.refresh(attempt)
@@ -315,79 +360,23 @@ def to_attempt_out(attempt: Attempt) -> AttemptOut:
         max_score=attempt.max_score,
         estimated_band=attempt.estimated_band,
         assessment_status=attempt.assessment_status,
+        score_details=attempt.score_details if attempt.status != "in_progress" else None,
     )
 
 
 # --- POST /attempts ------------------------------------------------------
 
 
-@router.post("/attempts", response_model=AttemptOut, dependencies=[Depends(per_user(attempt_start_limiter))])
+@router.post("/attempts", status_code=410)
 def create_attempt(
-    body: AttemptCreate,
+    _: AttemptCreate,
     user_id: str = Depends(get_current_user_id),
-    session: Session = Depends(get_session),
-) -> AttemptOut:
-    student_id = UUID(user_id)
-    test = session.get(Test, UUID(body.test_id))
-    if test is None or test.status != "published" or test.current_version_id is None:
-        raise HTTPException(status_code=404, detail="Published test not found.")
+) -> None:
+    """Retired 2026-11-26: tests are taken only inside a full mock exam
+    (POST /mocks, then /mocks/{id}/modules/{module}/start). A standalone
+    attempt would let a student see a mock's answers before taking it."""
 
-    # FR-TEST-05: no duplicate attempt on reconnect - resume the existing
-    # one if there already is an in_progress attempt for this version.
-    # Attempts that belong to a full mock are resumed through /mocks only.
-    candidates = session.exec(
-        select(Attempt).where(
-            Attempt.student_id == student_id,
-            Attempt.test_version_id == test.current_version_id,
-            Attempt.status == "in_progress",
-        )
-    ).all()
-    for existing in candidates:
-        if mock_for_attempt(session, existing.id) is not None:
-            continue
-        existing = reconcile_expiry(session, existing)
-        if existing.status == "in_progress":
-            return to_attempt_out(existing)
-
-    # Two simultaneous starts could both get here and create two attempts.
-    # Serialize starts per student (the lock ends with the commit below),
-    # then look again for an attempt the other request just created.
-    _lock_attempt_starts(session, student_id)
-    existing = _open_standalone_attempt(session, student_id, test.current_version_id)
-    if existing is not None:
-        return to_attempt_out(existing)
-
-    attempt = new_attempt(student_id, test, test.current_version_id, body.mode)
-    session.add(attempt)
-    session.commit()
-    session.refresh(attempt)
-    return to_attempt_out(attempt)
-
-
-def _lock_attempt_starts(session: Session, student_id: UUID) -> None:
-    """A transaction-scoped Postgres advisory lock per student. (SQLite,
-    used by the unit tests, runs one writer at a time anyway.)"""
-
-    if session.get_bind().dialect.name != "postgresql":
-        return
-    session.exec(
-        text("select pg_advisory_xact_lock(hashtextextended(:key, 0))").bindparams(key=f"attempt-start:{student_id}")
-    )
-
-
-def _open_standalone_attempt(session: Session, student_id: UUID, version_id: UUID) -> Attempt | None:
-    """The student's open attempt on this version that isn't part of a mock."""
-
-    candidates = session.exec(
-        select(Attempt)
-        .where(
-            Attempt.student_id == student_id,
-            Attempt.test_version_id == version_id,
-            Attempt.status == "in_progress",
-        )
-        .execution_options(populate_existing=True)
-    ).all()
-    return next((a for a in candidates if mock_for_attempt(session, a.id) is None), None)
+    raise HTTPException(status_code=410, detail="Tests are taken as part of a full mock exam. Start one from Mock tests.")
 
 
 def new_attempt(student_id: UUID, test: Test, version_id: UUID, mode: str) -> Attempt:
@@ -401,7 +390,7 @@ def new_attempt(student_id: UUID, test: Test, version_id: UUID, mode: str) -> At
         test_version_id=version_id,
         status="in_progress",
         mode=mode,
-        assessment_status="not_assessed" if test.module in NOT_ASSESSED_MODULES else "objective",
+        assessment_status="estimated" if test.module in ESTIMATED_MODULES else "objective",
         started_at=now,
         expires_at=expires_at,
         created_at=now,

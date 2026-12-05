@@ -10,7 +10,7 @@ from sqlmodel import select
 from app import models
 from app.models import AdminAuditLog, Section
 
-from .conftest import as_user, make_user, publish_test
+from .conftest import as_user, make_user, publish_test, start_attempt
 
 
 def _admin(session):
@@ -238,8 +238,8 @@ def test_csv_import_needs_required_columns_and_a_draft(client, session):
 # --- analytics -------------------------------------------------------------
 
 
-def _take(client, user, test_id, answers):
-    attempt = client.post("/api/v1/attempts", json={"test_id": str(test_id)}, headers=as_user(user)).json()
+def _take(client, session, user, test, answers):
+    attempt = {"id": start_attempt(session, user, test)}
     content = client.get(f"/api/v1/attempts/{attempt['id']}/content", headers=as_user(user)).json()
     for question, answer in zip(content["sections"][0]["questions"], answers):
         if answer is not None:
@@ -250,9 +250,9 @@ def _take(client, user, test_id, answers):
 def test_question_analytics(client, session):
     admin = _admin(session)
     test = publish_test(session, "reading", "academic", kind="practice")
-    _take(client, make_user(session, "A"), test.id, ["London", "Tuesday"])
-    _take(client, make_user(session, "B"), test.id, ["paris", None])
-    _take(client, make_user(session, "C"), test.id, ["Paris", "tuesday"])
+    _take(client, session, make_user(session, "A"), test, ["London", "Tuesday"])
+    _take(client, session, make_user(session, "B"), test, ["paris", None])
+    _take(client, session, make_user(session, "C"), test, ["Paris", "tuesday"])
 
     data = client.get(f"/api/v1/admin/tests/{test.id}/analytics", headers=as_user(admin)).json()
     assert data["scored"] is True
@@ -288,7 +288,7 @@ def test_autosave_is_rate_limited_per_account(client, session):
 
     user = make_user(session)
     test = publish_test(session, "reading", "academic", kind="practice")
-    attempt = client.post("/api/v1/attempts", json={"test_id": str(test.id)}, headers=as_user(user)).json()
+    attempt = {"id": start_attempt(session, user, test)}
     content = client.get(f"/api/v1/attempts/{attempt['id']}/content", headers=as_user(user)).json()
     qid = content["sections"][0]["questions"][0]["id"]
     url = f"/api/v1/attempts/{attempt['id']}/responses/{qid}"
@@ -301,7 +301,7 @@ def test_autosave_is_rate_limited_per_account(client, session):
         assert limited["error"]["code"] == "rate_limited" and limited["error"]["retryable"] is True
         # Another account is unaffected.
         other = make_user(session)
-        other_attempt = client.post("/api/v1/attempts", json={"test_id": str(test.id)}, headers=as_user(other)).json()
+        other_attempt = {"id": start_attempt(session, other, test)}
         assert client.put(f"/api/v1/attempts/{other_attempt['id']}/responses/{qid}", json={"response": "x"}, headers=as_user(other)).status_code == 200
     finally:
         autosave_limiter.max_calls = original
@@ -367,7 +367,7 @@ def test_requests_without_a_token_are_rejected_everywhere(client):
     some_id = str(uuid4())
     for method, url in [
         ("get", "/api/v1/me"),
-        ("get", "/api/v1/tests"),
+        ("get", "/api/v1/mock-exams"),
         ("post", "/api/v1/attempts"),
         ("get", f"/api/v1/attempts/{some_id}"),
         ("get", f"/api/v1/attempts/{some_id}/results"),
@@ -380,7 +380,7 @@ def test_requests_without_a_token_are_rejected_everywhere(client):
 def test_student_b_cannot_read_or_change_student_a_attempt(client, session):
     a, b = make_user(session, "A"), make_user(session, "B")
     test = publish_test(session, "reading", "academic", kind="practice")
-    attempt = client.post("/api/v1/attempts", json={"test_id": str(test.id)}, headers=as_user(a)).json()
+    attempt = {"id": start_attempt(session, a, test)}
     content = client.get(f"/api/v1/attempts/{attempt['id']}/content", headers=as_user(a)).json()
     qid = content["sections"][0]["questions"][0]["id"]
     for method, url, kwargs in [
@@ -399,12 +399,14 @@ def test_answer_keys_and_drafts_never_reach_students(client, session):
     draft_id, section_id = _draft_reading_test(client, admin)
     client.post(f"/api/v1/admin/sections/{section_id}/questions/import-csv", json={"csv": CSV}, headers=as_user(admin))
 
-    catalog = client.get("/api/v1/tests", headers=as_user(student)).json()
-    assert draft_id not in {t["id"] for t in catalog}
+    # No catalog and no standalone attempts: students reach content only
+    # through their own attempt inside a mock.
+    assert client.get("/api/v1/tests", headers=as_user(student)).status_code == 404
     assert client.get(f"/api/v1/tests/{draft_id}", headers=as_user(student)).status_code == 404
-    assert client.post("/api/v1/attempts", json={"test_id": draft_id}, headers=as_user(student)).status_code in (404, 409)
+    assert client.post("/api/v1/attempts", json={"test_id": draft_id}, headers=as_user(student)).status_code == 410
 
-    detail = client.get(f"/api/v1/tests/{published.id}", headers=as_user(student))
+    attempt_id = start_attempt(session, student, published)
+    detail = client.get(f"/api/v1/attempts/{attempt_id}/content", headers=as_user(student))
     assert detail.status_code == 200
     text = detail.text
     for leaked in ("correct_answers", "accepted_aliases", "rationale", "London", "Tuesday"):
@@ -415,7 +417,7 @@ def test_answer_keys_and_drafts_never_reach_students(client, session):
 def test_duplicate_submit_scores_once(client, session):
     user = make_user(session)
     test = publish_test(session, "reading", "academic", kind="practice")
-    attempt = client.post("/api/v1/attempts", json={"test_id": str(test.id)}, headers=as_user(user)).json()
+    attempt = {"id": start_attempt(session, user, test)}
     content = client.get(f"/api/v1/attempts/{attempt['id']}/content", headers=as_user(user)).json()
     qid = content["sections"][0]["questions"][0]["id"]
     client.put(f"/api/v1/attempts/{attempt['id']}/responses/{qid}", json={"response": "London"}, headers=as_user(user))
@@ -432,7 +434,7 @@ def test_new_version_does_not_change_an_open_attempt(client, session):
 
     admin, user = _admin(session), make_user(session)
     test = publish_test(session, "reading", "academic", kind="practice")
-    attempt = client.post("/api/v1/attempts", json={"test_id": str(test.id)}, headers=as_user(user)).json()
+    attempt = {"id": start_attempt(session, user, test)}
     before = client.get(f"/api/v1/attempts/{attempt['id']}/content", headers=as_user(user)).json()
 
     # Admin edits by duplicate -> publish copy -> archive original.

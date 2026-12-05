@@ -6,7 +6,7 @@ completing and abandoning mocks."""
 import psycopg
 import pytest
 
-from ..conftest import as_user, publish_full_mock, publish_test
+from ..conftest import as_user, publish_full_mock, publish_test, start_mock
 from ..test_full_mock import _finish_module, _start_module
 from .conftest import as_role, create_user, reset_role
 from .test_database_rules import _in_parallel, _start_and_answer
@@ -72,13 +72,34 @@ def test_results_only_columns_are_hidden_from_browsers(pg_session, pg):
             reset_role(pg)
 
 
-def test_simultaneous_starts_create_one_attempt(pg_client, pg_session, pg):
+def test_simultaneous_mock_starts_create_one_mock(pg_client, pg_session, pg):
     user = create_user(pg)
-    test = publish_test(pg_session, "reading", "academic", kind="practice")
-    responses = _in_parallel(6, lambda: pg_client.post("/api/v1/attempts", json={"test_id": str(test.id)}, headers=as_user(user)))
+    publish_full_mock(pg_session)
+    exam_id = pg.execute("select id from public.mock_exams where status = 'published'").fetchone()[0]
+    body = {"mock_exam_id": str(exam_id)}
+    responses = _in_parallel(6, lambda: pg_client.post("/api/v1/mocks", json=body, headers=as_user(user)))
     assert [r.status_code for r in responses] == [200] * 6
     assert len({r.json()["id"] for r in responses}) == 1
-    assert pg.execute("select count(*) from public.attempts where student_id = %s", (user,)).fetchone() == (1,)
+    assert pg.execute("select count(*) from public.mock_attempts where student_id = %s", (user,)).fetchone() == (1,)
+
+
+def test_mock_exam_rules_on_postgres(pg_client, pg_session, pg):
+    """0016: a published mock exam must have all four modules, mock attempts
+    record their exam, and browsers can't read or write mock exams."""
+
+    user = create_user(pg)
+    publish_full_mock(pg_session)
+    exam_id = pg.execute("select id from public.mock_exams where status = 'published'").fetchone()[0]
+    with pytest.raises(psycopg.errors.CheckViolation):
+        pg.execute("update public.mock_exams set writing_test_id = null where id = %s", (exam_id,))
+    mock = start_mock(pg_client, pg_session, user)
+    assert pg.execute("select mock_exam_id from public.mock_attempts where id = %s", (mock["id"],)).fetchone() == (exam_id,)
+    as_role(pg, "authenticated", user)
+    try:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            pg.execute("select * from public.mock_exams")
+    finally:
+        reset_role(pg)
 
 
 def test_renumber_from_zero_based_orders(pg_client, pg_session, pg):
@@ -109,7 +130,7 @@ def test_renumber_from_zero_based_orders(pg_client, pg_session, pg):
 def test_simultaneous_reads_complete_a_mock_once(pg_client, pg_session, pg):
     user = create_user(pg)
     publish_full_mock(pg_session)
-    mock = pg_client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(user)).json()
+    mock = start_mock(pg_client, pg_session, user)
     for module in ("listening", "reading", "writing", "speaking"):
         _finish_module(pg_client, user, mock["id"], module)
 
@@ -122,7 +143,7 @@ def test_simultaneous_reads_complete_a_mock_once(pg_client, pg_session, pg):
 def test_abandon_racing_a_submit_never_fails(pg_client, pg_session, pg):
     user = create_user(pg)
     publish_full_mock(pg_session)
-    mock = pg_client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(user)).json()
+    mock = start_mock(pg_client, pg_session, user)
     attempt_id = _start_module(pg_client, user, mock["id"], "listening")["attempt_id"]
 
     def call(index):
@@ -141,7 +162,7 @@ def test_abandon_racing_a_submit_never_fails(pg_client, pg_session, pg):
 def test_advancing_after_an_expiry_creates_one_next_module(pg_client, pg_session, pg):
     user = create_user(pg)
     publish_full_mock(pg_session)
-    mock = pg_client.post("/api/v1/mocks", json={"track": "academic"}, headers=as_user(user)).json()
+    mock = start_mock(pg_client, pg_session, user)
     listening = _start_module(pg_client, user, mock["id"], "listening")["attempt_id"]
     pg.execute("update public.attempts set expires_at = now() - interval '1 minute' where id = %s", (listening,))
 

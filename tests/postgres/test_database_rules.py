@@ -9,7 +9,7 @@ import uuid
 import psycopg
 import pytest
 
-from ..conftest import as_user, publish_test
+from ..conftest import as_user, publish_test, start_attempt
 from .conftest import as_role, create_user, reset_role
 
 pytestmark = pytest.mark.postgres
@@ -17,9 +17,7 @@ pytestmark = pytest.mark.postgres
 
 def _start_and_answer(client, session, user, answer="London"):
     test = publish_test(session, "reading", "academic", kind="practice")
-    attempt = client.post("/api/v1/attempts", json={"test_id": str(test.id)}, headers=as_user(user))
-    assert attempt.status_code == 200, attempt.text
-    attempt_id = attempt.json()["id"]
+    attempt_id = start_attempt(session, user, test)
     content = client.get(f"/api/v1/attempts/{attempt_id}/content", headers=as_user(user)).json()
     question_id = content["sections"][0]["questions"][0]["id"]
     saved = client.put(f"/api/v1/attempts/{attempt_id}/responses/{question_id}", json={"response": answer}, headers=as_user(user))
@@ -67,7 +65,7 @@ def test_a_finished_attempt_cannot_be_changed_even_directly(pg_client, pg_sessio
 def test_finished_writing_answers_are_frozen(pg_client, pg_session, pg):
     user = create_user(pg)
     test = publish_test(pg_session, "writing", "academic", kind="practice")
-    attempt_id = pg_client.post("/api/v1/attempts", json={"test_id": str(test.id)}, headers=as_user(user)).json()["id"]
+    attempt_id = start_attempt(pg_session, user, test)
     content = pg_client.get(f"/api/v1/attempts/{attempt_id}/content", headers=as_user(user)).json()
     prompt_id = content["sections"][0]["writing_prompts"][0]["id"]
     pg_client.put(f"/api/v1/attempts/{attempt_id}/writing/{prompt_id}", json={"body": "My essay"}, headers=as_user(user))
@@ -221,7 +219,7 @@ def test_simultaneous_submits_grade_once_without_errors(pg_client, pg_session, p
 def test_simultaneous_first_saves_of_one_answer_never_fail(pg_client, pg_session, pg):
     user = create_user(pg)
     test = publish_test(pg_session, "reading", "academic", kind="practice")
-    attempt_id = pg_client.post("/api/v1/attempts", json={"test_id": str(test.id)}, headers=as_user(user)).json()["id"]
+    attempt_id = start_attempt(pg_session, user, test)
     content = pg_client.get(f"/api/v1/attempts/{attempt_id}/content", headers=as_user(user)).json()
     question_id = content["sections"][0]["questions"][0]["id"]
     url = f"/api/v1/attempts/{attempt_id}/responses/{question_id}"
@@ -250,12 +248,3 @@ def test_a_save_racing_the_submit_is_refused_cleanly(pg_client, pg_session, pg):
     assert all(r.status_code in (200, 409) for r in responses), [r.status_code for r in responses]
     final = pg.execute("select status, raw_score from public.attempts where id = %s", (attempt_id,)).fetchone()
     assert final[0] == "submitted"
-
-
-def test_review_my_mistakes_runs_on_postgres(pg_client, pg_session, pg):
-    user = create_user(pg)
-    _, attempt_id, _ = _start_and_answer(pg_client, pg_session, user, answer="Paris")
-    pg_client.post(f"/api/v1/attempts/{attempt_id}/submit", headers=as_user(user))
-    page = pg_client.get("/api/v1/me/mistakes", headers=as_user(user))
-    assert page.status_code == 200, page.text
-    assert page.json()["total"] == 2  # one wrong, one skipped

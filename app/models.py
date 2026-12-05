@@ -172,6 +172,8 @@ class Attempt(SQLModel, table=True):
     # 0012: marks per question ({question_id: marks}), frozen at submit so
     # the results page always matches the saved score.
     question_marks: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON))
+    # 0017: breakdown behind an 'estimated' Writing/Speaking band.
+    score_details: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON(none_as_null=True)))
     created_at: datetime
     updated_at: datetime
 
@@ -295,8 +297,30 @@ class MockAttempt(SQLModel, table=True):
     reading_attempt_id: UUID | None = None
     writing_attempt_id: UUID | None = None
     speaking_attempt_id: UUID | None = None
+    # 0016: the mock exam this attempt took (null for mocks before 0016).
+    mock_exam_id: UUID | None = None
     started_at: datetime
     completed_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class MockExam(SQLModel, table=True):
+    """0016: a full mock exam - one published test per module."""
+
+    __tablename__ = "mock_exams"
+
+    id: UUID = Field(primary_key=True)
+    title: str
+    status: str = "draft"
+    display_order: int = 0
+    listening_test_id: UUID | None = None
+    reading_test_id: UUID | None = None
+    writing_test_id: UUID | None = None
+    speaking_test_id: UUID | None = None
+    source: str = "manual"
+    created_by: UUID | None = None
+    published_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
